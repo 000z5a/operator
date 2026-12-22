@@ -19,7 +19,9 @@ package common
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	mf "github.com/manifestival/manifestival"
@@ -1165,4 +1167,31 @@ func TestCache(t *testing.T) {
 	util.AssertEqual(t, util.DeepMatchWithPath(m, expectedPath), true)
 	ClearCache()
 	util.AssertEqual(t, len(cache), 0)
+}
+
+// TestFetchManifestConcurrent is for the race detector.
+func TestFetchManifestConcurrent(t *testing.T) {
+	ClearCache()
+	defer ClearCache()
+
+	manifest, err := os.ReadFile("testdata/manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	for i := range 8 {
+		path := filepath.Join(dir, fmt.Sprintf("%d.yaml", i))
+		if err := os.WriteFile(path, manifest, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := FetchManifest(path); err != nil {
+				t.Errorf("FetchManifest(%s) = %v", path, err)
+			}
+		}()
+	}
+	wg.Wait()
 }

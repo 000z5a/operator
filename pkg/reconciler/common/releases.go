@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	mf "github.com/manifestival/manifestival"
 	"golang.org/x/mod/semver"
@@ -42,7 +43,24 @@ const (
 	LATEST_VERSION = "latest"
 )
 
-var cache = map[string]mf.Manifest{}
+var (
+	// cacheMu guards cache, reconciles run concurrently.
+	cacheMu sync.RWMutex
+	cache   = map[string]mf.Manifest{}
+)
+
+func cachedManifest(path string) (mf.Manifest, bool) {
+	cacheMu.RLock()
+	defer cacheMu.RUnlock()
+	m, ok := cache[path]
+	return m, ok
+}
+
+func cacheManifest(path string, m mf.Manifest) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	cache[path] = m
+}
 
 // TargetVersion returns the version of the manifest to be installed
 // per the spec in the component. If spec.version is empty, the latest
@@ -221,12 +239,12 @@ func abs(x int) int {
 // FetchManifest returns the manifest by either getting it from the cache, or reading them from the path.
 // The manifest is saved in the cache, if it is not available.
 func FetchManifest(path string) (mf.Manifest, error) {
-	if m, ok := cache[path]; ok {
+	if m, ok := cachedManifest(path); ok {
 		return m, nil
 	}
 	result, err := mf.NewManifest(path)
 	if err == nil {
-		cache[path] = result
+		cacheManifest(path, result)
 	}
 	return result, err
 }
@@ -252,13 +270,15 @@ func FetchManifestFromArray(paths []string) (mf.Manifest, error) {
 func fetchManifestFromPath(path string) (mf.Manifest, error) {
 	result, err := mf.NewManifest(path)
 	if err == nil {
-		cache[path] = result
+		cacheManifest(path, result)
 	}
 	return result, err
 }
 
 // ClearCache removes all the records saved in the cache.
 func ClearCache() {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
 	cache = map[string]mf.Manifest{}
 }
 
